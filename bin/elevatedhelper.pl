@@ -22,7 +22,7 @@ $cgi->import_names('R');
 # macht daraus ungueltiges JSON - und dann steht die Oberflaeche vor lauter
 # Fragezeichen, ohne dass irgendwo ein Fehler auftaucht.
 #
-# Am Geraet gemessen (17.09.2026, CGI.pm 4.68, als Benutzer claude auf der
+# Am Geraet gemessen (17.09.2026, CGI.pm 4.68, als Pruefbenutzer auf der
 # Kommandozeile): header() liefert dort "Status: 200 OK\r\n", die
 # Content-Type-Zeile und eine Leerzeile - also genau den Block, der das JSON
 # zerlegt. Deshalb wird es beidseitig aufgeloest: hier wird die Kopfzeile nur
