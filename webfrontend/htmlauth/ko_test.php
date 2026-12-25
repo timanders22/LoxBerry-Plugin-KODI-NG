@@ -333,7 +333,8 @@ function ko_sicherungsprobe()
         if ($k === 'ansage_block') {
             $a = ko_ansage_vergleichsform(ko_ansage_cfg());
             $bj = json_decode((string) base64_decode($b), true);
-            $b = is_array($bj) ? ko_ansage_vergleichsform($bj) : '';
+            $b = is_array($bj) ? ko_ansage_vergleichsform($bj)
+                : ($b === '' && (!isset($cfg[$k]) || (string) $cfg[$k] === '') ? $a : '');
         }
         if ($a !== $b) { $ab[] = $k; }
     }
