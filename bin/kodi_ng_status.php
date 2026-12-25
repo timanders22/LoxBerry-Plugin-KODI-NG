@@ -192,6 +192,8 @@ $ko_erreichbar = null;
 $ko_wiedergabe = null;
 $ko_titel      = null;
 $ko_titel_ok   = true;
+$ko_position   = null;
+$ko_dauer      = null;
 $ko_rpc_meldung = '';
 
 if ($ko_faellig && (string) $ko_cfg['rpc_ein'] === '1') {
@@ -204,6 +206,8 @@ if ($ko_faellig && (string) $ko_cfg['rpc_ein'] === '1') {
     $ko_wiedergabe = $z['wiedergabe'];
     $ko_titel      = $z['titel'];
     $ko_titel_ok   = !empty($z['titel_ok']);
+    $ko_position   = $z['position'];
+    $ko_dauer      = $z['dauer'];
 }
 
 /* Die Ansage: Kodi steht auf Autostart und antwortet nicht. Nach 10 Minuten Dauer, der erste Lauf schweigt, nie die Wiedergabe. Legt nur hin. */
@@ -359,6 +363,9 @@ if ($ko_faellig) {
     $ko_neu['wiedergabe']  = $ko_wiedergabe;
     $ko_neu['titel']       = $ko_titel;
     $ko_neu['rpc_meldung'] = $ko_rpc_meldung;
+    $ko_neu['position']    = $ko_position;
+    $ko_neu['dauer']       = $ko_dauer;
+    $ko_neu['verlauf']     = ko_verlauf_fort(isset($ko_zustand['verlauf']) ? $ko_zustand['verlauf'] : null, $ko_jetzt_ts, $ko_wiedergabe, $ko_takt);
     // "zuletzt gelungen" wird NUR bei Erfolg fortgeschrieben (Regeln/03).
     if ($ko_gelungen) { $ko_neu['gesendet_ts'] = $ko_jetzt_ts; }
 }

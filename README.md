@@ -1,12 +1,20 @@
 # LoxBerry-Plugin-Kodi NG
 
-Version 1.2.36 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
+Version 1.2.37 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
 
 Installiert Kodi direkt auf dem LoxBerry (Raspberry Pi) und verbindet es mit
 Loxone. Zustand und Ereignisse gehen per **MQTT** über das LoxBerry MQTT
 Gateway an den Miniserver und auf Wunsch zusätzlich per **UDP**; gesteuert wird
 Kodi über JSON-RPC. Die Importdateien für Loxone Config erzeugt das Plugin
 selbst.
+
+## Neu in 1.2.37
+
+- **Reiter „Schaubild“:** Er zeigt die Wiedergabe als Karte mit Titel, Fortschritt und erwartetem Ende, den Zustand von Kodi und die Wiedergabe der letzten 24 Stunden auf einer Zeitleiste. Wiedergabe/Pause, Stopp, Spulen, Titelwechsel, Lautstärke, Stumm und Beenden lassen sich dort bedienen; ab Werk ist das aus. Der Probelauf sagt ohne zu schalten, was gesendet würde, und die letzten 20 Befehle stehen mit Herkunft darunter.
+- Der Statussender fragt dafür in derselben JSON-RPC-Abfrage zusätzlich Position und Dauer ab und merkt sich den Verlauf eines Tages (nur läuft, Pause oder nichts, ohne Titel) in seiner Zustandsdatei; ein weiterer Aufruf an Kodi entsteht nicht. Mit eingeschalteter Abfrage „Wiedergabe und Titel“; an einem laufenden Kodi nicht gemessen.
+- Beschriftungen sind mit ihrem Eingabefeld verbunden: Ein Klick auf den Text setzt den Cursor in das Feld, und ein Vorleseprogramm nennt es.
+- Kommt ein Eingabewert als Liste statt als Text, antwortet das Plugin mit „400“ und einer Erklärung statt mit einer PHP-Meldung.
+- Reiter *Test*: Ist ein Eintrag der Sprachausgabe ungültig, nennt die Prüfzeile ihn samt Grund. Bisher stand dort nur, dass die Ansage aus ist.
 
 ## Neu in 1.2.36
 

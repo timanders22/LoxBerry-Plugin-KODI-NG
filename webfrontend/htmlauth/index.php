@@ -1,7 +1,7 @@
 <?php
 /**
  * Kodi NG fuer LoxBerry - Admin-Oberflaeche
- * Reiter: Einstellungen | MQTT | Einbindung in Loxone | Test | Logdateien
+ * Reiter: Einstellungen | Schaubild | MQTT | Einbindung in Loxone | Test | Logdateien
  * Kompatibel mit PHP 7.4 und PHP 8.x (LoxBerry 3.x/4.x).
  *
  * Grundlage: LoxBerry-Plugin-Kodi 0.1.2 von Christian Fenzl (christianTF).
@@ -15,6 +15,9 @@
  * des Reiters Test in ko_test.php daneben.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1,
+    'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 /* Fehler NICHT auf die Seite. Bis 1.1.9 stand hier '1'; im Fehlerfall standen
  * damit Pfade und Quelltextausschnitte in der Oberflaeche. Was schiefgeht,
@@ -78,7 +81,7 @@ if (class_exists('LBSystem', false) === false) {
    dadurch von der Leiste und den Bereichen abweichen KANN, ist der Preis;
    dagegen steht keine Hoffnung, sondern die Zeile im Reiter Test, die alle
    drei Stellen gegeneinander haelt. */
-$ko_reiter = array('tab-settings', 'tab-mqtt', 'tab-loxone', 'tab-test', 'tab-log');
+$ko_reiter = array('tab-settings', 'tab-schaubild', 'tab-mqtt', 'tab-loxone', 'tab-test', 'tab-log');
 
 $ko_tab = 'tab-settings';
 // is_string zuerst: mit activetab[]=x waere (string) eine Umwandlung eines
@@ -332,6 +335,10 @@ $ko_beanstandungen = array();
 $ko_eingaben = null;
 $ko_eingaben_neu = null;
 
+$ko_schau = require __DIR__ . '/schaubild_linie.php';
+$ko_schau_felder = '<input data-role="none" type="hidden" name="ko_schaubild" value="1"><input data-role="none" type="hidden" name="activetab" value="tab-schaubild">' . ko_fmt();
+if (!ko_ist_post()) { schaubild_abruf($ko_schau, $ko_schau_felder); }
+
 /* Die Einmalmeldung des vorigen POST (Befund U1): nur beim GET, gelesen und
  * sofort geloescht - ein Neuladen zeigt sie nicht noch einmal und schickt
  * nichts erneut. */
@@ -397,6 +404,12 @@ if (ko_ist_post() && isset($_POST['vorlage']) && is_string($_POST['vorlage'])
     header('Content-Length: ' . strlen($ko_vinhalt));
     echo $ko_vinhalt;
     exit;
+}
+
+if (ko_ist_post() && isset($_POST['ko_schaubild'])) {
+    list($ko_schau_ok, $ko_schau_satz) = schaubild_absenden($ko_schau, $_POST);
+    if ($ko_schau_ok) { $ko_note = ko_e($ko_schau_satz); } else { $ko_err = ko_e($ko_schau_satz); }
+    $ko_tab = 'tab-schaubild';
 }
 
 /* Sprachansagen, eigenes Formular. Die Testansage spricht immer. */
@@ -1073,7 +1086,14 @@ $ko_weburl = ko_kodi_url();
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; white-space: pre-wrap; max-height: 480px; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
-.sm-knopfreihe form { margin: 0; display: flex; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 /* LoxBerry bringt jQuery Mobile mit. Das formatiert JEDES <button> mit eigenem
    Hintergrund UND eigenen Hover-Regeln. Ohne !important steht weisse Schrift
    auf hellgrauem Grund - und beim Ueberfahren weiss auf weiss. Die
@@ -1232,6 +1252,8 @@ if ($ko_gw !== null && !$ko_gw['autostart']) { ?>
 <div class="sm-tabs">
 	<a class="sm-tab<?= ko_aktiv('tab-settings') ?>" data-ziel="tab-settings"
 	   href="index.php?form=settings"><?= ko_e(ko_t('REITER.EINSTELLUNGEN')) ?></a>
+	<a class="sm-tab<?= ko_aktiv('tab-schaubild') ?>" data-ziel="tab-schaubild"
+	   href="index.php?form=schaubild"><?= ko_e(ko_t('SCHAUBILD.REITER')) ?></a>
 	<a class="sm-tab<?= ko_aktiv('tab-mqtt') ?>" data-ziel="tab-mqtt"
 	   href="index.php?form=mqtt">MQTT</a>
 	<a class="sm-tab<?= ko_aktiv('tab-loxone') ?>" data-ziel="tab-loxone"
@@ -1420,6 +1442,12 @@ if ($ko_rsb) { ?>
     <button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="laden" value="1"><?= ko_e(ko_t('SICH.K_LADEN')) ?></button>
   </div>
 </form>
+</div>
+
+<!-- ================= Schaubild ================= -->
+<div class="sm-seite<?= ko_aktiv('tab-schaubild') ?>" id="tab-schaubild">
+<h2><?= ko_e(ko_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($ko_schau, $ko_schau_felder) ?>
 </div>
 
 <!-- ================= MQTT ================= -->
@@ -2152,5 +2180,6 @@ if ($ko_zeilen) {
 	zeige(<?= json_encode($ko_tab) ?>);
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($ko_frame) { LBWeb::lbfooter(); }

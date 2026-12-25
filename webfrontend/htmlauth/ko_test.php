@@ -794,6 +794,8 @@ function ko_pruefungen(array $reiter, $indexdatei)
     list($s, $t) = ko_sicherungsprobe();
     $z[] = ko_pruefzeile($s, ko_t('TEST.F_SICHERUNG'), $t);
 
+    list($sb_ok, $sb_satz) = schaubild_pruefzeile(require __DIR__ . '/schaubild_linie.php');
+    $z[] = ko_pruefzeile($sb_ok ? 1 : 0, ko_t('SCHAUBILD.PRUEFUNG'), ko_e($sb_satz));
     return $z;
 }
 

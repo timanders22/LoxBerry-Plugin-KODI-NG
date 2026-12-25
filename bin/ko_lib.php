@@ -6,6 +6,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * laufen darueber, in allen Linien gleich (Auftrag des Hausherrn 12.11.2026); diese Linie uebergibt nur ihre
  * Beschreibung (ko_sicherung_beschreibung()). */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 1.2.34, Regeln/07)
 /**
  * Kodi NG - gemeinsame Bibliothek
@@ -264,6 +265,8 @@ if (!function_exists('ko_vorgaben')) {
              * Verhaltensaenderung). Aus: nur noch fuer den LoxBerry selbst,
              * nach einem Neustart von Kodi; die Bruecke wirkt weiter. */
             'fernsteuerung_netz_ein' => '1',
+            'schaubild_takt'    => (string) schaubild_vorgaben()['takt'],
+            'schaubild_steuern' => (string) schaubild_vorgaben()['steuern'],
         );
     }
 }
@@ -368,6 +371,9 @@ if (!function_exists('ko_wert_pruefen')) {
             case 'befehle_mqtt_steuern':
             case 'fernsteuerung_netz_ein':
                 return in_array($w, array('0', '1'), true) ? $w : null;
+            case 'schaubild_takt':
+            case 'schaubild_steuern':
+                return schaubild_block_pruefen(array(substr($schluessel, 10) => $w)) ? null : (string) (int) $w;
             case 'sender_takt':
                 if (!preg_match('/^[0-9]{1,5}$/', $w)) { return null; }
                 $n = (int) $w;
@@ -2270,10 +2276,43 @@ if (!function_exists('ko_rpc')) {
  * Was Kodi gerade tut.
  *
  * Rueckgabe: array('erreichbar' => 0|1, 'wiedergabe' => 'play|pause|stop|-',
- *                  'titel' => string, 'titel_ok' => bool, 'meldung' => string)
+ *                  'titel' => string, 'titel_ok' => bool, 'meldung' => string,
+ *                  'position' => Sekunden|null, 'dauer' => Sekunden|null)
  * "-" heisst NICHT FESTSTELLBAR und ist von "stop" verschieden: stop ist eine
  * Aussage ueber Kodi, "-" eine ueber uns.
  */
+if (!function_exists('ko_kodi_sekunden')) {
+    function ko_kodi_sekunden($t)
+    {
+        if (!is_array($t)) { return null; }
+        $s = 0;
+        foreach (array('hours' => 3600, 'minutes' => 60, 'seconds' => 1) as $k => $f) {
+            if (!isset($t[$k]) || !is_int($t[$k]) || $t[$k] < 0) { return null; }
+            $s += $f * $t[$k];
+        }
+        return $s;
+    }
+}
+
+/** Verlauf fuer das Schaubild: Strecken array(von, bis, play|pause|stop) der letzten 24 Stunden, Luecken bleiben Luecken. */
+if (!function_exists('ko_verlauf_fort')) {
+    function ko_verlauf_fort($alt, $ts, $stand, $takt)
+    {
+        $v = array();
+        foreach (is_array($alt) ? $alt : array() as $x) {
+            if (is_array($x) && count($x) === 3 && is_int($x[0]) && is_int($x[1]) && $x[1] >= $ts - 86400 && $x[1] <= $ts) { $v[] = $x; }
+        }
+        if (!in_array($stand, array('play', 'pause', 'stop'), true)) { return $v; }
+        $n = count($v) - 1;
+        if ($n >= 0 && $ts - $v[$n][1] <= 2 * $takt + 60) {
+            $v[$n][1] = $ts;
+            if ($v[$n][2] === $stand) { return $v; }
+        }
+        $v[] = array($ts, $ts, $stand);
+        return array_slice($v, -200);
+    }
+}
+
 if (!function_exists('ko_kodi_zustand')) {
     function ko_kodi_zustand($zeit = 4)
     {
@@ -2281,7 +2320,7 @@ if (!function_exists('ko_kodi_zustand')) {
          * ein leerer, wenn nichts laeuft. Scheitert Player.GetItem, ist titel
          * leer und titel_ok false; der Sender schickt ihn dann fluechtig. */
         $leer = array('erreichbar' => 0, 'wiedergabe' => '-', 'titel' => '', 'titel_ok' => false,
-                      'meldung' => '');
+                      'meldung' => '', 'position' => null, 'dauer' => null);
         list($ok, $r) = ko_rpc('JSONRPC.Ping', null, $zeit);
         if (!$ok) { $leer['meldung'] = (string) $r; return $leer; }
         /* 1.2.25 (KO-1): Kodi antwortet auf den Ping mit "pong". Bis 1.2.24 galt jede 200 mit JSON als Kodi; ein fremder
@@ -2303,9 +2342,11 @@ if (!function_exists('ko_kodi_zustand')) {
         if ($id < 0) { $z['meldung'] = 'Spieler ohne playerid'; return $z; }
 
         list($ok, $eig) = ko_rpc('Player.GetProperties',
-            array('playerid' => $id, 'properties' => array('speed')), $zeit);
+            array('playerid' => $id, 'properties' => array('speed', 'time', 'totaltime')), $zeit);
         if ($ok && is_array($eig) && isset($eig['speed'])) {
             $z['wiedergabe'] = ((float) $eig['speed'] == 0.0) ? 'pause' : 'play';
+            $z['position'] = ko_kodi_sekunden(isset($eig['time']) ? $eig['time'] : null);
+            $z['dauer'] = ko_kodi_sekunden(isset($eig['totaltime']) ? $eig['totaltime'] : null);
         } else {
             // Ein Spieler ist da, sein Tempo nicht ablesbar. Das ist NICHT
             // "play" - es ist unbekannt, und das gehoert so gesagt.
@@ -2570,6 +2611,17 @@ function ko_ansage_schluessel()
 function ko_ansage_vorgaben()
 {
     return array('tts' => ansage_werk_block(), 'ansage_regeln' => ansage_regeln_vorgaben(), 'ansage_haken' => array('ausfall' => 1), 'meldung' => meld_vorgaben(ko_meld_haken_vorgabe(), ko_meld_haken_vorgabe()), 'ansage_token_herkunft' => array(), 'ansage_aus_datei' => 0);
+}
+
+/** Der Satz, warum ein Schluessel der Sprachansagen nicht gilt (nie ein Wert); ohne Kennung des Moduls der allgemeine Satz. */
+function ko_ansage_warum($k, $w)
+{
+    $g = '';
+    if ($k === 'tts' && is_array($w)) { ansage_wert_pruefen(ansage_sicherung_bereinigen($w), $g, ko_ansage_modi()); }
+    if ($k === 'ansage_regeln' && is_array($w)) { ansage_regeln_wert($w, $g); }
+    if ($g === '') { return ko_t('ANSAGEPLUGIN.M_FEHL'); }
+    $t = ansage_kennung_text($g, ko_ansage_k());
+    return strpos($t, $k . '.') === 0 ? $t : $k . ': ' . $t;
 }
 
 /** Wertpruefung fuer die Sprachansagen: null = nicht meine Schluessel, sonst tauglich ja/nein. */
@@ -3114,7 +3166,11 @@ if (!defined('KO_TEXT_KOPF')) { define('KO_TEXT_KOPF', '# Kodi NG - Sicherung de
                  * stand dafuer wie fuer jeden anderen Mangel nur "Die Sprachansagen liessen sich nicht speichern". */
                 $j = is_string($w) ? json_decode((string) base64_decode($w), true) : null;
                 $tm = (is_array($j) && isset($j['tts']) && is_array($j['tts'])) ? ansage_sicherung_mangel($j['tts']) : array();
-                return $tm ? sprintf(ko_t('SICH.M_SPRECHTOKEN'), ko_e(implode(', ', $tm))) : ko_t('ANSAGEPLUGIN.M_FEHL');
+                if ($tm) { return sprintf(ko_t('SICH.M_SPRECHTOKEN'), ko_e(implode(', ', $tm))); }
+                foreach (is_array($j) ? $j : array() as $a => $x) {
+                    if (ko_ansage_wert($a, $x) !== true) { return ko_e(ko_ansage_warum((string) $a, $x)); }
+                }
+                return ko_t('ANSAGEPLUGIN.M_FEHL');
             },
             /* Traegt die Datei inhaltlich dieselben Sprachansagen wie der geltende Stand (ohne den Vermerk
              * ansage_aus_datei), bleibt der gespeicherte Wert byte-gleich - auch ein leerer (nie gespeichert = die
@@ -4196,24 +4252,31 @@ if (!function_exists('ko_bb_grund')) {
  * Spieler-Befehlen Player.GetActivePlayers -> keiner -> KEIN_SPIELER; dann der Befehl. Frist je Aufruf 3 s.
  * Unabhaengig vom Abfrage-Haken rpc_ein (der schaltet nur die Abfrage des Statussenders). Rueckgabe array(bool, grund).
  */
+if (!function_exists('ko_upgrade_laeuft')) {
+    function ko_upgrade_laeuft()
+    {
+        $p = ko_paths();
+        return $p['home'] !== '' && is_file($p['home'] . '/data/plugins/' . $p['plugin'] . '.upgrade_laeuft');
+    }
+}
+
 if (!function_exists('ko_bb_tun')) {
-    function ko_bb_tun($schl)
+    function ko_bb_tun($schl, $weg = 'MQTT')
     {
         static $zuletzt = array();
         $t = ko_mqtt_befehle();
         if (!isset($t[$schl])) { return array(false, 'UNBEKANNT'); }
         list(, $methode, $params, $spieler) = $t[$schl];
-        $p = ko_paths();
-        if ($p['home'] !== '' && is_file($p['home'] . '/data/plugins/' . $p['plugin'] . '.upgrade_laeuft')) {
+        if (ko_upgrade_laeuft()) {
             return array(false, 'AKTUALISIERUNG');
         }
         ko_config(true);
-        $fehl = function ($text) use (&$zuletzt, $schl) {
+        $fehl = function ($text) use (&$zuletzt, $schl, $weg) {
             $g = ko_bb_grund($text);
             $jetzt = time();
             if (!isset($zuletzt[$g]) || $jetzt - $zuletzt[$g] >= 60 || $zuletzt[$g] > $jetzt) {
                 $zuletzt[$g] = $jetzt;
-                ko_log('[WARN] Befehl ' . $schl . ' ueber MQTT: ' . $g . ' - ' . substr((string) $text, 0, 300));
+                ko_log('[WARN] Befehl ' . $schl . ' ueber ' . $weg . ': ' . $g . ' - ' . substr((string) $text, 0, 300));
             }
             return array(false, $g);
         };
