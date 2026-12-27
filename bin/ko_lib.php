@@ -8,6 +8,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
 require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 1.2.34, Regeln/07)
+require_once __DIR__ . '/gesund.php';
 /**
  * Kodi NG - gemeinsame Bibliothek
  *
@@ -584,6 +585,10 @@ if (!function_exists('ko_config')) {
                 ko_datei_beiseite($p['config'], $p['config'] . '.kaputt', 0600);
                 $lage = 'kaputt';
                 $cfg = ko_json_lesen($p['zweit']);
+                if ($cfg && ko_json_schreiben($p['config'], $cfg, 0600)) {
+                    $lage = 'zweitschrift';
+                    ko_log('Die unlesbare Konfiguration liegt als ' . basename($p['config']) . '.kaputt daneben, die Einstellungen kamen aus der Zweitschrift.');
+                }
             }
         } elseif (is_file($p['zweit'])) {
             $z = ko_json_lesen($p['zweit']);
@@ -593,7 +598,7 @@ if (!function_exists('ko_config')) {
                 // EINMAL erfahren, dass seine Konfiguration gefehlt hat. Beim
                 // naechsten Aufruf steht die Datei da und die Lage ist 'ok' -
                 // das ist die Wirkung, nicht ein Verschweigen.
-                ko_json_schreiben($p['config'], $z, 0600);
+                if (ko_json_schreiben($p['config'], $z, 0600)) { ko_log('Die Konfiguration fehlte, die Einstellungen kamen aus der Zweitschrift.'); }
                 $lage = 'zweitschrift';
                 $cfg = $z;
             } else {
@@ -862,6 +867,28 @@ if (!function_exists('ko_status')) {
     }
 }
 
+/** Programm aus ExecStart der Unit und deren Herkunft (eingespielt, paketkopie oder leer). Liest nur. */
+if (!function_exists('ko_kodi_programm')) {
+    function ko_kodi_programm()
+    {
+        $exec = '';
+        $herkunft = '';
+        $unit = ko_lesen('/etc/systemd/system/kodi_ng.service');
+        if ($unit !== '') {
+            $herkunft = 'eingespielt';
+        } else {
+            $unit = ko_lesen(ko_paths()['data'] . '/kodi_ng.service');
+            if ($unit === '') {
+                // Im entpackten Archiv liegt sie eine Ebene hoeher.
+                $unit = ko_lesen(dirname(__DIR__) . '/data/kodi_ng.service');
+            }
+            if ($unit !== '') { $herkunft = 'paketkopie'; }
+        }
+        if (preg_match('/^ExecStart=(\S+)/m', $unit, $m)) { $exec = $m[1]; }
+        return array($exec, $herkunft);
+    }
+}
+
 /**
  * Ist Kodi ueberhaupt installiert?
  *
@@ -898,20 +925,7 @@ if (!function_exists('ko_kodi_paket')) {
          * postroot.sh "<FAIL> data/kodi_ng.service fehlt" gemeldet, sagte
          * die Oberflaeche trotzdem "gestoppt" statt "es gibt keinen Dienst".
          * 'unit' sagt deshalb, WOHER die Zeile stammt. */
-        $exec = '';
-        $herkunft = '';
-        $unit = ko_lesen('/etc/systemd/system/kodi_ng.service');
-        if ($unit !== '') {
-            $herkunft = 'eingespielt';
-        } else {
-            $unit = ko_lesen(ko_paths()['data'] . '/kodi_ng.service');
-            if ($unit === '') {
-                // Im entpackten Archiv liegt sie eine Ebene hoeher.
-                $unit = ko_lesen(dirname(__DIR__) . '/data/kodi_ng.service');
-            }
-            if ($unit !== '') { $herkunft = 'paketkopie'; }
-        }
-        if (preg_match('/^ExecStart=(\S+)/m', $unit, $m)) { $exec = $m[1]; }
+        list($exec, $herkunft) = ko_kodi_programm();
 
         $paket = '';
         $zustand = '';
@@ -1211,12 +1225,12 @@ if (!function_exists('ko_mqtt_gateway_info')) {
         if (!isset($d['Mqtt']) || !is_array($d['Mqtt'])) { $i = null; return $i; }
 
         $m = $d['Mqtt'];
-        $auto = isset($m['Gatewayautostart']) ? $m['Gatewayautostart'] : '';
+        $auto = isset($m['Gatewayautostart']) ? $m['Gatewayautostart'] : null;
         $udp = 0;
         if (isset($m['Udpinport'])) { $udp = (int) $m['Udpinport']; }
         if (!$udp && isset($d['mqtt']['udpinport'])) { $udp = (int) $d['mqtt']['udpinport']; }
         $i = array(
-            'autostart' => in_array((string) $auto, array('1', 'true'), true),
+            'autostart' => gesund_autostart($auto),
             // 0 = nicht lesbar. NICHT auf 1 vorbelegen: "unbekannt" und
             // "Fassung 1" sind verschiedene Aussagen, und die Oberflaeche
             // behandelt sie verschieden.
@@ -4062,77 +4076,19 @@ if (!function_exists('ko_mqtt_namen')) {
 
 /* ---------------- Gateway V2: Selbsttest der Haken (Nachtwelle N7, 1.2.23) ---------------- */
 
-/**
- * Die Abos des MQTT-Gateways V2 aus config/system/subscriptions.json (Subscriptions[].Id je Thema, Noncached):
- * array(Thema => Noncached ja/nein), null = nicht lesbar. Form wie MGiSmart 1.1.28 mg_v2_abos() und Govee 0.9.30
- * gv_mqtt_v2_haken_lage(); die Datei liest ko_v2_haken_lage().
- */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 if (!function_exists('ko_v2_abos')) {
     function ko_v2_abos($daten)
     {
-        if (!is_array($daten)) {
-            return null;
-        }
-        $liste = array();
-        foreach (array('Subscriptions', 'subscriptions') as $s) {
-            if (isset($daten[$s]) && is_array($daten[$s])) {
-                $liste = $daten[$s];
-                break;
-            }
-        }
-        $abo = array();
-        foreach ($liste as $e) {
-            if (!is_array($e)) {
-                continue;
-            }
-            $id = '';
-            foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-                if (isset($e[$k]) && is_string($e[$k])) {
-                    $id = $e[$k];
-                    break;
-                }
-            }
-            if ($id === '') {
-                continue;
-            }
-            $nc = false;
-            foreach (array('Noncached', 'noncached') as $k) {
-                if (isset($e[$k])) {
-                    $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-                }
-            }
-            $abo[$id] = $nc;
-        }
-        return $abo;
+        return gesund_abos($daten);
     }
 }
 
-/**
- * Soll gegen Ist, rein (liest nichts): array(1|0, fehlt[], noncached_fehlt[], noncached_zu_viel[], angehakt, soll).
- * Soll je Zeile array('thema' => volles Thema, 'name' => Gateway-Name, 'noncached' => bool). Noncached wird in
- * beide Richtungen verglichen: fehlt es, reicht das Gateway einen gleichen Wert nicht weiter (nach einem Neustart
- * des Miniservers bleibt der Eingang dann leer); steht es zu viel, geht jeder Wert erneut an den Miniserver.
- */
+/** Soll gegen Ist (gesund.php): array(1|0, fehlt, noncached_fehlt, noncached_zu_viel, angehakt, soll). */
 if (!function_exists('ko_v2_haken_abgleich')) {
     function ko_v2_haken_abgleich(array $soll, array $abo)
     {
-        $fehlt = array();
-        $nc_fehlt = array();
-        $nc_zuviel = array();
-        $da = 0;
-        foreach ($soll as $e) {
-            if (!array_key_exists($e['thema'], $abo)) {
-                $fehlt[] = $e['name'];
-                continue;
-            }
-            $da++;
-            if ($e['noncached'] && !$abo[$e['thema']]) {
-                $nc_fehlt[] = $e['name'];
-            } elseif (!$e['noncached'] && $abo[$e['thema']]) {
-                $nc_zuviel[] = $e['name'];
-            }
-        }
-        return array(($fehlt || $nc_fehlt || $nc_zuviel) ? 0 : 1, $fehlt, $nc_fehlt, $nc_zuviel, $da, count($soll));
+        return gesund_haken_abgleich($soll, $abo);
     }
 }
 
@@ -4198,6 +4154,58 @@ if (!function_exists('ko_v2_haken_lage')) {
             $txt .= ' ' . sprintf(ko_t('TEST.V2_NC_ZUVIEL'), implode(', ', $nc_zuviel));
         }
         return array($ok, $txt);
+    }
+}
+
+/** Die Fakten fuer den Healthcheck (gesund.php). ko_config() heilt beim Lesen und ist hier deshalb tabu. */
+if (!function_exists('ko_gesund_lage')) {
+    function ko_gesund_lage()
+    {
+        $p = ko_paths();
+        $d = ko_json_lesen($p['config']);
+        if (!$d) {
+            return array('bereit' => false, 'befunde' => array(gesund_b_einrichten()), 'gut' => '', 'mqtt' => '', 'haken' => null);
+        }
+        $cfg = array_map('strval', array_filter($d, 'is_scalar')) + ko_vorgaben();
+        $sender = $cfg['sender_ein'] === '1';
+        list($exec) = ko_kodi_programm();
+        $b = array();
+        $hier = in_array($cfg['kodi_host'], array('127.0.0.1', 'localhost', '[::1]'), true);
+        if ($exec !== '' && !@is_file($exec) && $hier) {
+            $b[] = array(3, ko_t('GESUND.KEIN_KODI'));
+        }
+        $gut = '';
+        if (!$sender) {
+            $b[] = array(6, ko_t('GESUND.SENDER_AUS'));
+        } else {
+            $z = ko_json_lesen($p['zustand']);
+            $seit = function ($k) use ($z) { return !empty($z[$k]) ? max(0, time() - (int) $z[$k]) : -1; };
+            $grenze = max(900, 3 * (int) $cfg['sender_takt']);
+            $lauf = $seit('versuch_ts');
+            $erfolg = $seit('gesendet_ts');
+            $b[] = gesund_b_alter('LAUF', $lauf, $grenze);
+            if ($lauf >= 0 && $lauf <= $grenze) {
+                $dienst = isset($z['dienst']) ? (int) $z['dienst'] : -1;
+                if ($erfolg < 0 || $erfolg > $grenze) {
+                    $alt = gesund_b_alter('WERTE', $erfolg, $grenze);
+                    $b[] = $alt;
+                    if ($alt[0] !== 6) { $b[] = array(4, ko_t($dienst < 0 ? 'GESUND.HELFER' : 'GESUND.UEBERGABE')); }
+                }
+                if (!$hier) {
+                    $gut = !empty($z['erreichbar']) ? ko_t('GESUND.LAEUFT') : '';
+                } elseif ($dienst === 0 && !empty($z['autostart'])) {
+                    $start = gesund_hochfahren('DIENST_FOLGT');
+                    $b[] = $start !== null ? $start : array(4, ko_t('GESUND.STEHT'));
+                } elseif ($dienst === 1 && $cfg['rpc_ein'] === '1' && isset($z['erreichbar']) && !$z['erreichbar']
+                        && $seit('stumm_seit') >= 600) {
+                    $b[] = array(4, sprintf(ko_t('GESUND.STUMM'), gesund_dauer($seit('stumm_seit'))));
+                }
+                if ($hier && $dienst >= 0) { $gut = ko_t($dienst ? 'GESUND.LAEUFT' : 'GESUND.ANGEHALTEN'); }
+            }
+            $gut = gesund_gut('WERTE', $erfolg, $gut);
+        }
+        return array('bereit' => $sender || $cfg['befehle_mqtt_ein'] === '1', 'befunde' => $b, 'gut' => $gut,
+            'mqtt' => $sender ? 'udp' : '', 'haken' => $sender ? ko_v2_haken_soll($cfg) : null);
     }
 }
 

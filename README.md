@@ -1,12 +1,20 @@
 # LoxBerry-Plugin-Kodi NG
 
-Version 1.2.38 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
+Version 1.2.39 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
 
 Installiert Kodi direkt auf dem LoxBerry (Raspberry Pi) und verbindet es mit
 Loxone. Zustand und Ereignisse gehen per **MQTT** über das LoxBerry MQTT
 Gateway an den Miniserver und auf Wunsch zusätzlich per **UDP**; gesteuert wird
 Kodi über JSON-RPC. Die Importdateien für Loxone Config erzeugt das Plugin
 selbst.
+
+## Neu in 1.2.39
+
+- **Neu – Zustand im Healthcheck des LoxBerry:** Das Plugin meldet dem LoxBerry selbst, ob es arbeitet. Geprüft wird: ob Kodi installiert ist und trotz eingeschaltetem Autostart nicht läuft, ob der Statussender arbeitet und seine Werte an das MQTT-Gateway gelangen (Fehler nach dem Dreifachen des eingestellten Takts, frühestens nach 15 Minuten), ob Kodi auf Abfragen antwortet (nur, wenn es auf diesem LoxBerry läuft), ob die Einstellungen lesbar sind und ob die Haken im MQTT-Gateway V2 gesetzt sind. Zu sehen ist das in LoxBerry unter *Healthcheck*.
+- Fehlt in der `general.json` die Angabe, ob das MQTT-Gateway von selbst startet (LoxBerry 3.0), gilt es jetzt wie bei LoxBerry selbst als eingeschaltet. Bisher meldete das Plugin dort zu Unrecht, das Gateway sei aus.
+- Eine beschädigte Einstellungsdatei wird beim Öffnen der Seite aus der Zweitschrift zurückgeholt; der beschädigte Stand bleibt als `kodi.json.kaputt` liegen.
+- Wird eine abgebrochene Aktualisierung wiederholt, etwa nach einem Stromausfall, kommen Einstellungen und Daten auf den Stand davor zurück.
+- Springt die Uhr des LoxBerry während einer Aktualisierung zurück, ruht der Hintergrundlauf trotzdem bis zu ihrem Ende. Bisher konnte er mitten in der Aktualisierung anlaufen.
 
 ## Neu in 1.2.38
 

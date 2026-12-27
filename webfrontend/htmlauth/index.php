@@ -1240,8 +1240,7 @@ if ($ko_bild['stand'] === 0) { ?>
 <?php
 /* Der Autostart des Gateways - der Wortlaut ist im Haus festgelegt und steht
  * in der Sprachdatei. Ist general.json nicht lesbar ($ko_gw === null),
- * erscheint KEINE Warnung, sondern ein Strich im Reiter Test. Ein fehlender
- * Schluessel Gatewayautostart gilt wie beim Vorbild MG iSmart als "aus". */
+ * erscheint KEINE Warnung, sondern ein Strich im Reiter Test. */
 if ($ko_gw !== null && !$ko_gw['autostart']) { ?>
 <div class="sm-warnung"><b>MQTT:</b> <?= ko_t('MELDUNG.W_AUTOSTART') ?></div>
 <?php } ?>

@@ -363,6 +363,8 @@ if ($ko_faellig) {
     $ko_neu['wiedergabe']  = $ko_wiedergabe;
     $ko_neu['titel']       = $ko_titel;
     $ko_neu['rpc_meldung'] = $ko_rpc_meldung;
+    $ko_neu['stumm_seit']  = $ko_dienst === 1 && $ko_erreichbar === 0
+        ? (empty($ko_zustand['stumm_seit']) ? $ko_jetzt_ts : (int) $ko_zustand['stumm_seit']) : 0;
     $ko_neu['position']    = $ko_position;
     $ko_neu['dauer']       = $ko_dauer;
     $ko_neu['verlauf']     = ko_verlauf_fort(isset($ko_zustand['verlauf']) ? $ko_zustand['verlauf'] : null, $ko_jetzt_ts, $ko_wiedergabe, $ko_takt);
