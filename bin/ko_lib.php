@@ -747,6 +747,7 @@ if (!function_exists('ko_config_schreiben')) {
             ko_log('FEHLER: Zweitschrift ' . $p['zweit'] . ' liess sich nicht schreiben.');
             return false;
         }
+        if (isset($cfg['sender_ein']) && (string) $cfg['sender_ein'] === '0') { ko_ansage_still(); }     // cron.01min ruft das Skript dann nicht mehr
         return true;
     }
 }
@@ -1031,6 +1032,40 @@ if (!function_exists('ko_dienst_lage')) {
     }
 }
 
+/** Fuehrt systemd den Dienst als abgestuerzt? $dl aus ko_dienst_lage(). */
+if (!function_exists('ko_dienst_abgestuerzt')) {
+    function ko_dienst_abgestuerzt($dl)
+    {
+        return is_array($dl) && ($dl['aktiv'] === 'failed' || ($dl['ergebnis'] !== '' && $dl['ergebnis'] !== 'success'));
+    }
+}
+
+if (!defined('KO_AUSFALL_FRIST')) { define('KO_AUSFALL_FRIST', 600); }
+
+/** Zeigt "Adresse des Kodi-Rechners" auf diesen LoxBerry? */
+if (!function_exists('ko_kodi_hier')) {
+    function ko_kodi_hier(array $cfg)
+    {
+        return in_array($cfg['kodi_host'], array('127.0.0.1', 'localhost', '[::1]'), true);
+    }
+}
+
+/**
+ * Wie steht es um Kodi auf diesem LoxBerry? '' = antwortet, 'stumm' = laeuft ohne Antwort, 'absturz', 'beendet' = sauber beendet,
+ * null = nicht festzustellen (auch kurz nach dem Hochfahren). $dienst und $erreichbar: 1, 0 oder null (unbekannt).
+ */
+if (!function_exists('ko_ausfall_art')) {
+    function ko_ausfall_art($dienst, $erreichbar)
+    {
+        if ($erreichbar === 1) { return ''; }
+        if ($dienst === 1) { return $erreichbar === 0 ? 'stumm' : null; }
+        $dl = $dienst === 0 ? ko_dienst_lage() : null;
+        if ($dl === null) { return null; }
+        if (ko_dienst_abgestuerzt($dl)) { return 'absturz'; }
+        return meld_anlauf(0, GESUND_HOCHFAHREN) ? null : 'beendet';
+    }
+}
+
 /**
  * Der Zustand des Kodi-Dienstes als EIN Wort - fuer Kachel und Meldungen.
  *
@@ -1045,8 +1080,7 @@ if (!function_exists('ko_dienst_text')) {
         if (!empty($st['kodistarted'])) { return ko_t('ALLG.LAEUFT'); }
         $kp = ko_kodi_paket();
         if ($kp['exec'] !== '' && !$kp['datei']) { return ko_t('ALLG.NICHT_INSTALLIERT'); }
-        if (is_array($dl) && ($dl['aktiv'] === 'failed'
-            || ($dl['ergebnis'] !== '' && $dl['ergebnis'] !== 'success'))) {
+        if (ko_dienst_abgestuerzt($dl)) {
             return sprintf(ko_t('ALLG.ABGESTUERZT'), $dl['status'] !== '' ? $dl['status'] : '?');
         }
         return ko_t('ALLG.GESTOPPT');
@@ -2774,6 +2808,14 @@ function ko_ansage_anlass_an($a, $cfg = null)
     return ko_ansage_anlass_sprache($a, $cfg) || meld_anlass_an(ko_meld_block($cfg), (string) $a);
 }
 
+/** Kaeme eine Meldung dieses Anlasses jetzt irgendwo an? */
+function ko_ansage_hoerbar($a, $cfg = null)
+{
+    if ($cfg === null) { $cfg = ko_ansage_cfg(); }
+    return meld_anlass_an(ko_meld_block($cfg), (string) $a)
+        || (ko_ansage_anlass_sprache($a, $cfg) && ansage_hoerbar(ko_tts($cfg), ko_ansage_regeln($cfg), ko_ansage_k()));
+}
+
 /** Ist der Haken dieses Anlasses fuer die ANSAGE gesetzt? (bis 1.2.34 hiess das ko_ansage_anlass_an()) */
 function ko_ansage_anlass_sprache($a, $cfg = null)
 {
@@ -2903,19 +2945,12 @@ function ko_ansage_warte($fn)
 {
     $d = ko_paths()['data'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -3011,11 +3046,11 @@ function ko_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function ko_ansage_senden($jetzt = null)
+function ko_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = ko_paths()['data'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = ko_ansage_warte(function ($alt) { return array(array(), $alt); });
@@ -3024,6 +3059,7 @@ function ko_ansage_senden($jetzt = null)
     foreach (is_array($l) ? $l : array() as $e) {
         if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= KO_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = ko_ansage_cfg();
         ko_ansage_token_pflegen($conf);
@@ -3037,69 +3073,86 @@ function ko_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { ko_log('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             ko_log('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && ko_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { ko_ansage_senden($jetzt, $noch - 1); }
     return $erg;
 }
 
 /**
  * Die Flanke eines Anlasses (1.2.24). Merker <Daten>/ansage_flanke.json, unter Dateisperre; er ueberlebt einen Neustart des Dienstes.
  * Der erste Lauf schweigt: Was schon gestoert war, als die Linie zum ersten Mal hinsah, sagt sie nicht an und meldet auch keine Rueckkehr.
- * Nur der Eintritt spricht, nach $frist Sekunden Dauer; die Rueckkehr nur, wenn der Eintritt gesprochen hat. Ein abgewaehlter Haken laeuft mit: Einschalten sagt nichts Altes an.
+ * Nur der Eintritt spricht, nach $frist Sekunden Dauer; die Rueckkehr nur, wenn der Eintritt gesprochen hat. Ein abgewaehlter Haken setzt still zurueck: Was beim Einschalten noch gestoert ist, kommt nach der Frist einmal.
  * $name: der Name, den der Nutzer vergeben hat, nur im Satz, nie im Protokoll; Kennungen, Adressen und Seriennummern gehoeren nicht hierher.
- * Rueckgabe: nichts, erster_lauf, aus, oder das Ergebnis von <px>_ansage_legen().
+ * $gestoert null: ausgeschaltet oder bewusst beendet - der Stand beginnt von vorn, ohne Meldung. $satz: anderer Satz fuer den Eintritt.
+ * Rueckgabe: nichts, erster_lauf oder das Ergebnis von <px>_ansage_legen().
  */
-function ko_ansage_flanke($anlass, $gestoert, $name = '', $frist = 0, $jetzt = null)
+function ko_ansage_flanke($anlass, $gestoert, $name = '', $frist = 0, $jetzt = null, $luecke = 600, $ab = 0, $satz = '')
 {
     $l = array('ausfall' => array('ausfall', 'SATZ_AUSFALL', 'SATZ_WIEDER', 0));
     if (!isset($l[$anlass])) { return 'unbekannt'; }
+    if (!function_exists('meld_flanke')) { return 'nichts'; }
     $jetzt = $jetzt === null ? time() : (int) $jetzt;
-    $name = trim((string) preg_replace('/[^\p{L}\p{N} .,:!?\-]/u', ' ', (string) $name));
-    $sch = $anlass . ($name !== '' ? '|' . substr(md5($name), 0, 8) : '');
+    $roh = trim((string) $name);     // der Merker haengt am ganzen Namen, nur der Satz am gesprochenen
+    $name = trim((string) preg_replace('/[^\p{L}\p{N} .,:!?\-]/u', ' ', $roh));
+    $sch = $anlass . ($roh !== '' ? '|' . substr(md5($roh), 0, 8) : '');
     $d = ko_paths()['data'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $h = @fopen($d . '/ansage_flanke.json', 'c+');
-    if ($h === false) { return 'nichts'; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return 'nichts'; }
+    $da = is_file($d . '/ansage_flanke.json') || is_file(meld_merker_ersatz($d . '/ansage_flanke.json'));
+    $h = meld_auf($d . '/ansage_flanke.json');
+    if ($h === null) { return 'nichts'; }
     $m = json_decode((string) stream_get_contents($h), true);
     $m = is_array($m) ? $m : array();
     $e = (isset($m[$sch]) && is_array($m[$sch]) && isset($m[$sch]['z'], $m[$sch]['s'], $m[$sch]['g'])) ? $m[$sch] : null;
-    $neu = $gestoert ? 1 : 0;
-    $tat = 'nichts';
-    if ($e === null) {
-        $e = array('z' => $neu, 's' => $jetzt, 'g' => $neu ? 2 : 0);
-        $tat = 'erster_lauf';
-    } elseif ($neu === 1) {
-        if ((int) $e['z'] === 0) { $e = array('z' => 1, 's' => $jetzt, 'g' => 0); }
-        if ((int) $e['g'] === 0 && $jetzt - (int) $e['s'] >= (int) $frist) {
-            if (ko_ansage_anlass_an($l[$anlass][0])) { $e['g'] = 1; $tat = 'stoerung'; } else { $e['g'] = 2; $tat = 'aus'; }
-        }
-    } elseif ((int) $e['z'] === 1) {
-        if ((int) $e['g'] === 1) { $tat = $l[$anlass][2] !== '' ? 'wieder' : 'nichts'; }
-        $e = array('z' => 0, 's' => $jetzt, 'g' => 0);
-    }
+    if ($e === null && $da) { $e = array('z' => 0, 's' => $jetzt, 'g' => 0); }     // nur der allererste Lauf der Linie schweigt
+    $a = $l[$anlass][0];
+    $seit = !$gestoert ? 0 : (!empty($m[$sch]['b']) ? min($jetzt, (int) $m[$sch]['b']) : ($e !== null && (int) $e['z'] === 1 ? (int) $e['s'] : $jetzt));
+    if ($gestoert && !ko_ansage_hoerbar($a) && !($e !== null && (int) $e['g'] === 1 && ko_ansage_anlass_an($a)
+            && ansage_gesprochen($sch, $e['s'], ko_tts(ko_ansage_cfg()), ko_ansage_k()))) { $gestoert = null; }     // ohne Weg still zurueck, ausser sie ist schon angesagt
+    list($e, $tat) = meld_flanke($e, $gestoert, $frist, $jetzt, $luecke, $ab);
+    unset($e['b']);
+    if ($seit > 0) { $e['b'] = $seit; }     // gestoert seit, auch wenn es niemand hoert: fuer den Healthcheck
+    if ($tat === 'wieder' && $l[$anlass][2] === '') { $tat = 'nichts'; }
     if (!isset($m[$sch]) || $m[$sch] !== $e) {     // nur bei einer Aenderung schreiben: Dienste rufen das im Takt
         $m[$sch] = $e;
-        rewind($h);
-        ftruncate($h, 0);
-        fwrite($h, (string) json_encode($m));
-        fflush($h);
+        meld_fuellen($h, $m);
     }
-    flock($h, LOCK_UN);
     fclose($h);
-    @chmod($d . '/ansage_flanke.json', 0600);
+    $weg = ko_meld_nachholen($sch, $tat === 'stoerung' ? 2 : ((int) $e['z'] === 1 && (int) $e['g'] === 1 ? 1 : 0), $jetzt);
+    if ($weg !== '') { $tat = 'stoerung'; }
     if ($tat !== 'stoerung' && $tat !== 'wieder') { return $tat; }
-    $satz = ko_t('ANSAGEPLUGIN.' . ($tat === 'stoerung' ? $l[$anlass][1] : $l[$anlass][2]));
+    $satz = ko_t('ANSAGEPLUGIN.' . ($tat !== 'stoerung' ? $l[$anlass][2] : ($satz !== '' ? $satz : $l[$anlass][1])));
     if (strpos($satz, '%s') !== false) { $satz = sprintf($satz, $name); }
     $ein = array('schluessel' => $tat === 'stoerung' ? $sch : 'wieder|' . $sch, 'text' => $satz);
     if ($tat === 'wieder') { $ein['nur_nach'] = $sch; }
+    if ($weg !== '') { $ein['weg'] = $weg; }
     if ($tat === 'stoerung' && $l[$anlass][3]) { $ein['dringend'] = true; }
     ko_ansage_token_pflegen();
     return ko_ansage_legen(array($ein));
+}
+
+/** Dienst angehalten: alle Flanken still zuruecksetzen. */
+function ko_ansage_still()
+{
+    return function_exists('meld_flanken_still') ? meld_flanken_still(ko_paths()['data'] . '/ansage_flanke.json') : 0;
+}
+
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function ko_meld_nachholen($s, $stand, $jetzt)
+{
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = ko_paths()['data'];
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($d, $s) {
+        $c = ko_ansage_cfg();
+        $a = (string) strtok($s, '|:');
+        return array('block' => ko_meld_block($c), 'm' => ko_meld_block($c)['sperre_min'], 'a' => ko_ansage_regeln($c)['sperre_min'], 'ordner' => $d,
+            'ansage' => ko_ansage_anlass_sprache($a, $c) && ansage_hoerbar(ko_tts($c), ko_ansage_regeln($c), ko_ansage_k()));
+    });
 }
 
 /** 1.2.29: Kopfzeile, mit der jede Textsicherung 1.2.3 bis 1.2.28 begann (gemessen 18.11.2026 an allen 26 Archiven;
@@ -4170,7 +4223,7 @@ if (!function_exists('ko_gesund_lage')) {
         $sender = $cfg['sender_ein'] === '1';
         list($exec) = ko_kodi_programm();
         $b = array();
-        $hier = in_array($cfg['kodi_host'], array('127.0.0.1', 'localhost', '[::1]'), true);
+        $hier = ko_kodi_hier($cfg);
         if ($exec !== '' && !@is_file($exec) && $hier) {
             $b[] = array(3, ko_t('GESUND.KEIN_KODI'));
         }
@@ -4180,6 +4233,8 @@ if (!function_exists('ko_gesund_lage')) {
         } else {
             $z = ko_json_lesen($p['zustand']);
             $seit = function ($k) use ($z) { return !empty($z[$k]) ? max(0, time() - (int) $z[$k]) : -1; };
+            $laufzeit = gesund_laufzeit();
+            $dauer = function ($k) use ($seit, $laufzeit) { return $laufzeit >= 0 ? min($seit($k), $laufzeit) : $seit($k); };     // vor dem Hochfahren zaehlt nichts
             $grenze = max(900, 3 * (int) $cfg['sender_takt']);
             $lauf = $seit('versuch_ts');
             $erfolg = $seit('gesendet_ts');
@@ -4195,10 +4250,17 @@ if (!function_exists('ko_gesund_lage')) {
                     $gut = !empty($z['erreichbar']) ? ko_t('GESUND.LAEUFT') : '';
                 } elseif ($dienst === 0 && !empty($z['autostart'])) {
                     $start = gesund_hochfahren('DIENST_FOLGT');
-                    $b[] = $start !== null ? $start : array(4, ko_t('GESUND.STEHT'));
+                    $ab = $dauer('absturz_seit');
+                    if ($start !== null) {
+                        $b[] = $start;
+                    } elseif ($ab >= 0) {
+                        $b[] = array($ab >= KO_AUSFALL_FRIST ? 4 : 6, sprintf(ko_t('GESUND.ABSTURZ'), gesund_dauer($ab)));
+                    } else {
+                        $b[] = !empty($z['beendet']) ? array(6, ko_t('GESUND.BEENDET')) : array(4, ko_t('GESUND.STEHT'));
+                    }
                 } elseif ($dienst === 1 && $cfg['rpc_ein'] === '1' && isset($z['erreichbar']) && !$z['erreichbar']
-                        && $seit('stumm_seit') >= 600) {
-                    $b[] = array(4, sprintf(ko_t('GESUND.STUMM'), gesund_dauer($seit('stumm_seit'))));
+                        && $dauer('stumm_seit') >= KO_AUSFALL_FRIST) {
+                    $b[] = array(4, sprintf(ko_t('GESUND.STUMM'), gesund_dauer($dauer('stumm_seit'))));
                 }
                 if ($hier && $dienst >= 0) { $gut = ko_t($dienst ? 'GESUND.LAEUFT' : 'GESUND.ANGEHALTEN'); }
             }

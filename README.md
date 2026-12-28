@@ -1,12 +1,21 @@
 # LoxBerry-Plugin-Kodi NG
 
-Version 1.2.39 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
+Version 1.2.40 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
 
 Installiert Kodi direkt auf dem LoxBerry (Raspberry Pi) und verbindet es mit
 Loxone. Zustand und Ereignisse gehen per **MQTT** über das LoxBerry MQTT
 Gateway an den Miniserver und auf Wunsch zusätzlich per **UDP**; gesteuert wird
 Kodi über JSON-RPC. Die Importdateien für Loxone Config erzeugt das Plugin
 selbst.
+
+## Neu in 1.2.40
+
+- **Behoben – beendetes Kodi als Ausfall gemeldet:** Wer Kodi im Plugin oder in Kodi selbst beendet hatte, bekam nach zehn Minuten die Ansage „Kodi antwortet nicht mehr“, solange der Autostart eingeschaltet war. Ein beendetes Kodi ist jetzt keine Störung mehr, und der Healthcheck zeigt dafür einen Hinweis statt einer Warnung. Ist Kodi abgestürzt, sagen Ansage, SignalBot-Meldung und Healthcheck genau das, auch wenn „Kodi zusätzlich über JSON-RPC abfragen“ ausgeschaltet ist, wie ab Werk. „Kodi antwortet wieder“ kommt nur mit dieser Abfrage, denn ohne sie weiß das Plugin nicht, ob Kodi antwortet.
+- **Behoben – Kodi auf einem anderen Gerät:** Zeigt „Adresse des Kodi-Rechners“ auf ein anderes Gerät, etwa eine Fernsehbox, meldet das Plugin dessen Ausschalten nicht mehr als Ausfall. Der Healthcheck tat das schon bisher nicht.
+- **Behoben – Meldung ohne Wartezeit:** Wurde der Autostart, der Statussender oder der LoxBerry während einer Störung aus- und später wieder eingeschaltet, zählte die Zeit dazwischen mit, und die Meldung kam sofort. Jetzt zählen nur die zehn Minuten, in denen das Plugin wirklich nachgesehen hat; nach einem Neustart des LoxBerry beginnen sie neu, damit Kodi in Ruhe laden kann. Das gilt auch für den Healthcheck. Mit dem Ausschalten des Statussenders ist eine gemeldete Störung erledigt: Nach dem Einschalten kommt dazu keine Entwarnung, und ein Kodi, das weiter nicht antwortet, wird nach zehn Minuten neu gemeldet.
+- **Behoben – Trockenlauf:** Der Trockenlauf des Statussenders (`--trocken`) löst keine Ansage mehr aus.
+- **Ansagen und SignalBot:** Hat sich eine Störung schon erledigt, bevor die Meldung hinausgeht, wird sie nicht mehr gesendet. Was während einer laufenden Ansage dazukommt, geht gleich danach hinaus und bleibt nicht liegen. Tritt dieselbe Störung nach einer Entwarnung bald wieder ein und hält an, kommt die zweite Meldung, sobald die eingestellte Sperre („Dieselbe Meldung frühestens wieder nach“) vorbei ist; bisher blieb sie aus. Wird eine Meldung eingeschaltet, während die Störung schon besteht, kommt sie nach der üblichen Wartezeit einmal; bisher blieb sie aus. Ist der MQTT-Broker gerade nicht erreichbar, geht die Meldung an SignalBot hinaus, sobald er wieder da ist; bisher ging sie verloren.
+- **Healthcheck bei voller oder gesperrter Speicherkarte:** Lassen sich Daten- oder Konfigurationsordner des Plugins nicht beschreiben, nennt der Healthcheck das jetzt als Warnung.
 
 ## Neu in 1.2.39
 

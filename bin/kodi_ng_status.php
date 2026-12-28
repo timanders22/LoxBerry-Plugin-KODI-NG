@@ -120,6 +120,7 @@ if (!$ko_trocken) { ko_abodatei_nachfuehren(); }
  * Themen in den Broker legen; der Reiter Test sagt deutlich, dass er aus ist,
  * damit niemand vergeblich auf Werte wartet. */
 if ((string) $ko_cfg['sender_ein'] !== '1' && !$ko_trocken) {
+    ko_ansage_still();
     if ($ko_jetzt) {
         echo "Kodi NG: der Statussender ist ausgeschaltet - es wurde nichts gesendet.\n";
     }
@@ -210,8 +211,20 @@ if ($ko_faellig && (string) $ko_cfg['rpc_ein'] === '1') {
     $ko_dauer      = $z['dauer'];
 }
 
-/* Die Ansage: Kodi steht auf Autostart und antwortet nicht. Nach 10 Minuten Dauer, der erste Lauf schweigt, nie die Wiedergabe. Legt nur hin. */
-if ($ko_erreichbar !== null && $ko_autostart === 1) { ko_ansage_flanke('ausfall', $ko_erreichbar !== 1, '', 600); }
+/* Die Ansage: Kodi auf diesem LoxBerry steht auf Autostart und antwortet nicht oder ist abgestuerzt. Der erste Lauf schweigt, nie die Wiedergabe.
+ * Legt nur hin. Ein sauber beendetes Kodi, ein ausgeschalteter Autostart und ein fremder Rechner sind keine Stoerung.
+ * Ohne JSON-RPC zaehlt nur der Absturz; laeuft Kodi, ist er still erledigt. Die Zeit vor dem Hochfahren zaehlt nicht. */
+$ko_luecke = max(600, 3 * $ko_takt);
+$ko_laufzeit = gesund_laufzeit();
+$ko_art = $ko_faellig && ko_kodi_hier($ko_cfg) ? ko_ausfall_art($ko_dienst, $ko_erreichbar) : null;
+if ($ko_faellig && !$ko_trocken) {
+    if (!ko_kodi_hier($ko_cfg) || $ko_autostart === 0 || $ko_art === 'beendet' || ((string) $ko_cfg['rpc_ein'] !== '1' && $ko_dienst === 1)) {
+        ko_ansage_flanke('ausfall', null);
+    } elseif ($ko_art !== null && $ko_autostart === 1) {
+        ko_ansage_flanke('ausfall', $ko_art !== '', '', KO_AUSFALL_FRIST, null, $ko_luecke,
+            $ko_laufzeit >= 0 ? $ko_jetzt_ts - $ko_laufzeit : 0, $ko_art === 'absturz' ? 'SATZ_ABSTURZ' : '');
+    }
+}
 
 /* ---------- senden ---------- */
 
@@ -363,8 +376,15 @@ if ($ko_faellig) {
     $ko_neu['wiedergabe']  = $ko_wiedergabe;
     $ko_neu['titel']       = $ko_titel;
     $ko_neu['rpc_meldung'] = $ko_rpc_meldung;
-    $ko_neu['stumm_seit']  = $ko_dienst === 1 && $ko_erreichbar === 0
-        ? (empty($ko_zustand['stumm_seit']) ? $ko_jetzt_ts : (int) $ko_zustand['stumm_seit']) : 0;
+    // Es zaehlt nur beobachtete Zeit: nach einer Pause beginnt die Dauer neu.
+    $ko_seit = function ($k, $an) use ($ko_zustand, $ko_jetzt_ts, $ko_letzter_versuch, $ko_luecke) {
+        if (!$an) { return 0; }
+        $pause = $ko_jetzt_ts - $ko_letzter_versuch;
+        return empty($ko_zustand[$k]) || $pause < 0 || $pause > $ko_luecke ? $ko_jetzt_ts : (int) $ko_zustand[$k];
+    };
+    $ko_neu['stumm_seit']   = $ko_seit('stumm_seit', $ko_dienst === 1 && $ko_erreichbar === 0);
+    $ko_neu['absturz_seit'] = $ko_seit('absturz_seit', $ko_art === 'absturz');
+    $ko_neu['beendet']      = $ko_art === 'beendet' ? 1 : 0;
     $ko_neu['position']    = $ko_position;
     $ko_neu['dauer']       = $ko_dauer;
     $ko_neu['verlauf']     = ko_verlauf_fort(isset($ko_zustand['verlauf']) ? $ko_zustand['verlauf'] : null, $ko_jetzt_ts, $ko_wiedergabe, $ko_takt);

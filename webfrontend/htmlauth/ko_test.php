@@ -518,8 +518,7 @@ function ko_pruefungen(array $reiter, $indexdatei)
          * einer Woche nach drei Abstuerzen still, und hier stand, es warte
          * auf den naechsten Neustart. */
         $dl = ko_dienst_lage();
-        $abgestuerzt = !$laeuft && !$ohne_programm && $dl !== null
-            && ($dl['aktiv'] === 'failed' || ($dl['ergebnis'] !== '' && $dl['ergebnis'] !== 'success'));
+        $abgestuerzt = !$laeuft && !$ohne_programm && ko_dienst_abgestuerzt($dl);
         if ($abgestuerzt) {
             $antwort = sprintf(ko_t('TEST.A_DIENST_ABGESTUERZT'),
                 '<span class="sm-mono">' . ko_e($dl['ergebnis']) . '</span>',
